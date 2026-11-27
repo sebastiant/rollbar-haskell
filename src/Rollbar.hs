@@ -25,7 +25,7 @@ import Control.Exception.Lifted (catch)
 import Control.Monad qualified as Monad
 import Control.Monad.IO.Class qualified as MIO
 import Control.Monad.Trans.Control (MonadBaseControl)
-import Data.Aeson ((.:), (.=))
+import Data.Aeson (Value, (.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Types (parseMaybe)
 import Data.Maybe qualified as Maybe
@@ -118,6 +118,8 @@ reportErrorS ::
   ErrorLevel ->
   -- | log message
   T.Text ->
+  -- | arbitrary metadata attached to the item's "custom" field
+  Maybe Value ->
   m ()
 reportErrorS manager settings opts section =
   reportLoggerErrorS manager settings opts section simpleLogMessage
@@ -136,9 +138,11 @@ reportLoggerErrorS ::
   ErrorLevel ->
   -- | log message
   T.Text ->
+  -- | arbitrary metadata attached to the item's "custom" field
+  Maybe Value ->
   m ()
-reportLoggerErrorS manager settings opts section loggerS callstack errorLevel msg =
-  Monad.void $ reportErrorSWithOptions manager settings opts section (Just loggerS) msg Nothing callstack errorLevel
+reportLoggerErrorS manager settings opts section loggerS callstack errorLevel msg metadata =
+  Monad.void $ reportErrorSWithOptions manager settings opts section (Just loggerS) msg metadata Nothing callstack errorLevel
 
 -- | Pass in custom fingerprint for grouping on rollbar
 reportErrorSCustomFingerprint ::
@@ -154,10 +158,12 @@ reportErrorSCustomFingerprint ::
   ErrorLevel ->
   -- | log message
   T.Text ->
+  -- | arbitrary metadata attached to the item's "custom" field
+  Maybe Value ->
   T.Text -> -- fingerprint
   m ()
-reportErrorSCustomFingerprint manager settings opts section loggerS callstack errorLevel msg fingerprint =
-  Monad.void $ reportErrorSWithOptions manager settings opts section loggerS msg (Just fingerprint) callstack errorLevel
+reportErrorSCustomFingerprint manager settings opts section loggerS callstack errorLevel msg metadata fingerprint =
+  Monad.void $ reportErrorSWithOptions manager settings opts section loggerS msg metadata (Just fingerprint) callstack errorLevel
 
 -- | Pass in custom fingerprint for grouping on rollbar or a custom logger
 reportErrorSWithOptions ::
@@ -171,11 +177,13 @@ reportErrorSWithOptions ::
   Maybe (T.Text -> T.Text -> m ()) ->
   -- | log message
   T.Text ->
+  -- | arbitrary metadata attached to the item's "custom" field
+  Maybe Value ->
   Maybe T.Text -> -- fingerprint
   Maybe CallStack ->
   ErrorLevel ->
   m (Maybe UUID)
-reportErrorSWithOptions manager settings opts section loggerS msg fingerprint callstack errorLevel =
+reportErrorSWithOptions manager settings opts section loggerS msg metadata fingerprint callstack errorLevel =
   if reportErrors settings
     then go
     else pure Nothing
@@ -208,7 +216,7 @@ reportErrorSWithOptions manager settings opts section loggerS msg fingerprint ca
 
   logger = Maybe.fromMaybe defaultLogger loggerS section
   defaultLogger message = pure $ simpleLogMessage section message
-  rollbarJson = buildJSON settings opts section msg fingerprint callstack errorLevel
+  rollbarJson = buildJSON settings opts section msg fingerprint callstack errorLevel metadata
 
 buildFrameJSON :: (String, SrcLoc) -> Aeson.Value
 buildFrameJSON (name, srcLoc) =
@@ -231,8 +239,10 @@ buildJSON ::
   Maybe T.Text ->
   Maybe CallStack ->
   ErrorLevel ->
+  -- | arbitrary metadata attached to the item's "custom" field
+  Maybe Value ->
   Aeson.Value
-buildJSON settings opts section msg fingerprint callstack level =
+buildJSON settings opts section msg fingerprint callstack level metadata =
   Aeson.object
     [ "data"
         .= Aeson.object
@@ -240,6 +250,7 @@ buildJSON settings opts section msg fingerprint callstack level =
             , "level" .= Aeson.toJSON level
             , "code_version" .= optionsRevisionSha opts
             , "language" .= ("haskell" :: T.Text)
+            , "custom" .= metadata
             , "server" .= Aeson.object ["host" .= hostName settings]
             , "person" .= Aeson.toJSON (optionsPerson opts)
             , "body"

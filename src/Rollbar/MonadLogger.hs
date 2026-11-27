@@ -2,6 +2,7 @@ module Rollbar.MonadLogger
   ( reportErrorS
   ) where
 
+import Data.Aeson (Value)
 import Data.Text qualified as T
 import GHC.Exception (CallStack)
 import Network.HTTP.Conduit (Manager)
@@ -21,5 +22,7 @@ reportErrorS ::
   Rollbar.ErrorLevel ->
   -- | message
   T.Text ->
+  -- | arbitrary metadata attached to the item's "custom" field
+  Maybe Value ->
   IO ()
 reportErrorS = Rollbar.reportLoggerErrorS
