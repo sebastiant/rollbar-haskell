@@ -34,14 +34,13 @@ import Data.Text.Encoding qualified as Enc
 import Data.Vector qualified as V
 import GHC.Stack (CallStack, SrcLoc (..), getCallStack)
 import Network.HTTP.Conduit
-  ( Request (method, requestBody)
+  ( Manager
+  , Request (method, requestBody)
   , RequestBody (RequestBodyLBS)
   , Response (..)
   , httpLbs
-  , newManager
   , parseUrlThrow
   , requestHeaders
-  , tlsManagerSettings
   )
 
 newtype ApiToken = ApiToken {unApiToken :: T.Text} deriving (Show)
@@ -104,8 +103,13 @@ simpleLogMessage section message =
   MIO.liftIO $ putStrLn $ T.unpack $ "[Error#" <> section <> "] " <> " " <> message
 
 -- | report errors to rollbar.com and log them to stdout
+--
+-- Takes an explicit 'Manager' rather than creating one per call - callers
+-- that already hold a long-lived TLS 'Manager' (as every followme service
+-- does) should not pay for a fresh connection pool on every report.
 reportErrorS ::
   (MIO.MonadIO m, MonadBaseControl IO m) =>
+  Manager ->
   Settings ->
   Options ->
   -- | log section
@@ -115,12 +119,13 @@ reportErrorS ::
   -- | log message
   T.Text ->
   m ()
-reportErrorS settings opts section =
-  reportLoggerErrorS settings opts section simpleLogMessage
+reportErrorS manager settings opts section =
+  reportLoggerErrorS manager settings opts section simpleLogMessage
 
 -- | used by Rollbar.MonadLogger to pass a custom logger
 reportLoggerErrorS ::
   (MIO.MonadIO m, MonadBaseControl IO m) =>
+  Manager ->
   Settings ->
   Options ->
   -- | log section
@@ -132,12 +137,13 @@ reportLoggerErrorS ::
   -- | log message
   T.Text ->
   m ()
-reportLoggerErrorS settings opts section loggerS callstack errorLevel msg =
-  Monad.void $ reportErrorSWithOptions settings opts section (Just loggerS) msg Nothing callstack errorLevel
+reportLoggerErrorS manager settings opts section loggerS callstack errorLevel msg =
+  Monad.void $ reportErrorSWithOptions manager settings opts section (Just loggerS) msg Nothing callstack errorLevel
 
 -- | Pass in custom fingerprint for grouping on rollbar
 reportErrorSCustomFingerprint ::
   (MIO.MonadIO m, MonadBaseControl IO m) =>
+  Manager ->
   Settings ->
   Options ->
   -- | log section
@@ -150,12 +156,13 @@ reportErrorSCustomFingerprint ::
   T.Text ->
   T.Text -> -- fingerprint
   m ()
-reportErrorSCustomFingerprint settings opts section loggerS callstack errorLevel msg fingerprint =
-  Monad.void $ reportErrorSWithOptions settings opts section loggerS msg (Just fingerprint) callstack errorLevel
+reportErrorSCustomFingerprint manager settings opts section loggerS callstack errorLevel msg fingerprint =
+  Monad.void $ reportErrorSWithOptions manager settings opts section loggerS msg (Just fingerprint) callstack errorLevel
 
 -- | Pass in custom fingerprint for grouping on rollbar or a custom logger
 reportErrorSWithOptions ::
   (MIO.MonadIO m, MonadBaseControl IO m) =>
+  Manager ->
   Settings ->
   Options ->
   -- | log section
@@ -168,7 +175,7 @@ reportErrorSWithOptions ::
   Maybe CallStack ->
   ErrorLevel ->
   m (Maybe UUID)
-reportErrorSWithOptions settings opts section loggerS msg fingerprint callstack errorLevel =
+reportErrorSWithOptions manager settings opts section loggerS msg fingerprint callstack errorLevel =
   if reportErrors settings
     then go
     else pure Nothing
@@ -178,7 +185,6 @@ reportErrorSWithOptions settings opts section loggerS msg fingerprint callstack 
       logger msg
       MIO.liftIO $ do
         unauthenticatedReq <- parseUrlThrow "https://api.rollbar.com/api/1/item/"
-        manager <- newManager tlsManagerSettings
         let
           authenticatedRequest =
             unauthenticatedReq
